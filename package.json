@@ -1,0 +1,35 @@
+{
+  "name": "autopilot-ai-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AutoPilot AI — Intelligent Browser Agent for Rateed AI (Manifest V3)",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "npm run icons && vite build && vite build --config vite.content.config.ts && tsc --noEmit",
+    "build:fast": "vite build && vite build --config vite.content.config.ts && tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "lucide-react": "^0.487.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/chrome": "^0.0.312",
+    "@types/react": "^19.0.12",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "sharp": "^0.33.5",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.6",
+    "vitest": "^3.1.1"
+  }
+}

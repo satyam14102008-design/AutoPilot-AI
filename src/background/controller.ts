@@ -418,7 +418,7 @@ export class AgentController {
               `Dismissed Concept Check summary${dismissRes.data?.label ? ` ("${dismissRes.data.label}")` : ''} — advancing to next topic.`
             );
             this.processedQuestionIds.clear();
-            await delay(Math.max(900, settings.actionDelayMs), signal);
+            await delay(Math.max(300, Math.round(settings.actionDelayMs * 0.9)), signal);
             continue;
           }
 
@@ -442,7 +442,7 @@ export class AgentController {
               'skipped_completed_review',
               `Closed completed Review modal${closeRes.data?.label ? ` ("${closeRes.data.label}")` : ''} — moving to next pending topic.`
             );
-            await delay(Math.max(600, Math.round(settings.actionDelayMs * 0.7)), signal);
+            await delay(Math.max(250, Math.round(settings.actionDelayMs * 0.7)), signal);
             continue;
           }
           await this.finalizeSession('Completed', 'Topic is already completed (Review mode).');
@@ -479,22 +479,28 @@ export class AgentController {
               break;
             }
 
-            const openRes = await this.sendToTab<{ opened: boolean; topicTitle?: string }>(tab.id, {
+            const openRes = await this.sendToTab<{
+              opened: boolean;
+              topicTitle?: string;
+              expandedModule?: boolean;
+            }>(tab.id, {
               type: 'ACTION_OPEN_NEXT_TOPIC',
               skipTopicTitles: [...this.visitedTopicTitles],
             });
 
             if (openRes.ok && openRes.data?.opened) {
-              if (openRes.data.topicTitle) {
+              if (openRes.data.topicTitle && !openRes.data.expandedModule) {
                 this.lastOpenedTopicTitle = openRes.data.topicTitle;
               }
               await this.dispatch({ type: 'MODULE_ADVANCED' });
               await recordLog(
                 'success',
                 'authorized_action_verified',
-                `Opened next pending topic${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
+                openRes.data.expandedModule
+                  ? `Expanded next module${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
+                  : `Opened next pending topic${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
               );
-              await delay(Math.max(800, settings.actionDelayMs), signal);
+              await delay(Math.max(350, settings.actionDelayMs), signal);
               continue;
             }
 
@@ -731,7 +737,7 @@ export class AgentController {
         );
 
         if (isStale()) break;
-        await delay(Math.max(400, Math.round(settings.actionDelayMs * 0.75)), signal);
+        await delay(Math.max(150, Math.round(settings.actionDelayMs * 0.5)), signal);
       }
     } finally {
       if (token === this.activeRunToken) {
@@ -772,7 +778,7 @@ export class AgentController {
         };
       }
       lastError = nextRes.error ?? 'Next/Submit button not clickable yet.';
-      await delay(350, signal);
+      await delay(180, signal);
     }
     return { ok: false, clicked: false, error: lastError };
   }
@@ -784,9 +790,9 @@ export class AgentController {
     signal?: AbortSignal
   ): Promise<boolean> {
     const manuallyMarked = this.isManuallyGraded(this.snapshot?.activeTabUrl);
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
       if (signal?.aborted || this.snapshot?.status !== 'Running') return true;
-      await delay(350, signal);
+      await delay(180, signal);
       const inspectRes = await this.sendToTab<PageInspection>(tabId, {
         type: 'PAGE_INSPECT',
         gradedIndicators: settings.gradedIndicators,
@@ -846,7 +852,7 @@ export class AgentController {
       `Selected option ${question.options[optionIndex]?.label ?? optionIndex + 1}`
     );
 
-    await delay(Math.max(300, Math.round(settings.actionDelayMs / 2)), signal);
+    await delay(Math.max(150, Math.round(settings.actionDelayMs * 0.5)), signal);
     if (signal?.aborted || this.snapshot?.status === 'Paused' || this.snapshot?.status === 'Idle') {
       return;
     }
@@ -903,7 +909,7 @@ export class AgentController {
 
     if (isFinal) {
       this.processedQuestionIds.clear();
-      await delay(Math.max(700, Math.round(settings.actionDelayMs * 0.7)), signal);
+      await delay(Math.max(350, Math.round(settings.actionDelayMs * 0.9)), signal);
       return;
     }
 

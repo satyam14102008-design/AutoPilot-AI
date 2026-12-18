@@ -25,6 +25,13 @@ function getMountParent(): HTMLElement {
 }
 
 function ensureMounted(): void {
+  // Always clean up any orphaned overlays left behind after an extension reload
+  document.querySelectorAll(`[id="${HOST_ID}"]`).forEach((node) => {
+    if (node !== hostEl) {
+      node.remove();
+    }
+  });
+
   const enabled = currentSettings?.inPageOverlayEnabled ?? true;
   if (!enabled) {
     hostEl?.remove();
@@ -134,6 +141,7 @@ function render(): void {
     cfg?.highlightEnabled,
     cfg?.inPageOverlayEnabled,
     Boolean(cfg?.geminiApiKey?.trim()),
+    cfg?.actionDelayMs,
     showAutoConfirm,
     autoConfirmChecked,
     q?.id,
@@ -341,10 +349,12 @@ function render(): void {
         <button type="button" class="link-btn" data-action="toggle-highlight">
           ${hlChecked ? 'Highlight: ON' : 'Highlight: OFF'}
         </button>
+        <button type="button" class="link-btn" data-action="cycle-speed" title="Toggle pacing speed">
+          Speed: ${(cfg?.actionDelayMs ?? 350) <= 300 ? 'Fast' : (cfg?.actionDelayMs ?? 350) <= 550 ? 'Balanced' : 'Careful'}
+        </button>
         <button type="button" class="link-btn muted" data-action="reset" title="Clear state & re-detect page">
           Reset
         </button>
-        <span class="mono-dim">Alt+Shift+A</span>
       </div>
     </div>
   `;
@@ -414,6 +424,15 @@ function handleShadowClick(event: Event): void {
         patch: { highlightEnabled: !(currentSettings?.highlightEnabled ?? true) },
       });
       break;
+    case 'cycle-speed': {
+      const cur = currentSettings?.actionDelayMs ?? 350;
+      const next = cur <= 300 ? 500 : cur <= 550 ? 900 : 250;
+      sendBg({
+        type: 'SETTINGS_UPDATE',
+        patch: { actionDelayMs: next },
+      });
+      break;
+    }
     case 'mode-assistance':
       showAutoConfirm = false;
       sendBg({ type: 'MODE_SET', mode: 'assistance' });

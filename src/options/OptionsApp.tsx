@@ -33,7 +33,7 @@ export function OptionsApp() {
   const [timeoutSec, setTimeoutSec] = useState(20);
   const [retryLimit, setRetryLimit] = useState(2);
   const [thresholdPct, setThresholdPct] = useState(75);
-  const [actionDelayMs, setActionDelayMs] = useState(900);
+  const [actionDelayMs, setActionDelayMs] = useState(350);
   const [indicatorsText, setIndicatorsText] = useState('');
 
   const [testing, setTesting] = useState(false);
@@ -107,7 +107,7 @@ export function OptionsApp() {
         requestTimeoutMs: Math.min(60, Math.max(5, timeoutSec)) * 1000,
         retryLimit: Math.min(3, Math.max(0, retryLimit)),
         reviewConfidenceThreshold: Math.min(0.99, Math.max(0.3, thresholdPct / 100)),
-        actionDelayMs: Math.min(5000, Math.max(300, actionDelayMs)),
+        actionDelayMs: Math.min(5000, Math.max(150, actionDelayMs)),
         gradedIndicators: indicators,
       },
     });
@@ -425,9 +425,9 @@ export function OptionsApp() {
                   <label className="text-[12px] font-medium">Action delay (ms)</label>
                   <input
                     type="number"
-                    min={300}
+                    min={150}
                     max={5000}
-                    step={100}
+                    step={50}
                     value={actionDelayMs}
                     onChange={(e) => setActionDelayMs(Number(e.target.value))}
                     className="w-full h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 font-mono text-[12px]"

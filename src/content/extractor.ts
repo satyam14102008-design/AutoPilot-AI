@@ -664,6 +664,93 @@ function getTopicCardTitle(badge: HTMLElement): string | undefined {
   return undefined;
 }
 
+function findModuleAccordionRows(): Array<{
+  row: HTMLElement;
+  toggleBtn: HTMLElement;
+  title: string;
+  unlocked: number;
+  total: number;
+  expanded: boolean;
+}> {
+  const results: Array<{
+    row: HTMLElement;
+    toggleBtn: HTMLElement;
+    title: string;
+    unlocked: number;
+    total: number;
+    expanded: boolean;
+  }> = [];
+
+  const candidates = Array.from(document.querySelectorAll('button, [role="button"], div, span')).filter(
+    (el) => {
+      if (!isVisible(el)) return false;
+      const t = cleanText(el.textContent);
+      return /unlocked topics\s*-\s*\d+\s*\/\s*\d+/i.test(t) && t.length < 180;
+    }
+  );
+
+  const seenRows = new Set<HTMLElement>();
+  for (const acc of candidates) {
+    const t = cleanText(acc.textContent);
+    const match = t.match(/unlocked topics\s*-\s*(\d+)\s*\/\s*(\d+)/i);
+    if (!match) continue;
+    const unlocked = Number(match[1]);
+    const total = Number(match[2]);
+
+    // Walk up strictly to the single module header row containing BOTH the title,
+    // "UNLOCKED TOPICS - X/Y", and the right-side chevron arrow button.
+    let row: HTMLElement = acc as HTMLElement;
+    for (let d = 0; d < 6 && row.parentElement && row.parentElement !== document.body; d += 1) {
+      const rect = row.getBoundingClientRect();
+      const moduleCount =
+        (row.textContent ?? '').match(/unlocked topics\s*-\s*\d+\s*\/\s*\d+/gi)?.length ?? 0;
+      if (moduleCount > 1) break;
+      if (rect.width >= 480 && rect.height >= 44 && rect.height <= 125) {
+        if (row.querySelector('button, [role="button"]')) {
+          break;
+        }
+      }
+      const parentRect = row.parentElement.getBoundingClientRect();
+      const parentCount =
+        (row.parentElement.textContent ?? '').match(/unlocked topics\s*-\s*\d+\s*\/\s*\d+/gi)
+          ?.length ?? 0;
+      if (parentCount > 1 || parentRect.height > 150) break;
+      row = row.parentElement;
+    }
+
+    if (seenRows.has(row)) continue;
+    seenRows.add(row);
+
+    const rowRect = row.getBoundingClientRect();
+    // Pick the RIGHTMOST button (the orange/blue chevron arrow button on Rateed AI!)
+    const rowButtons = Array.from(row.querySelectorAll('button, [role="button"]')).filter(isVisible);
+    rowButtons.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+
+    const chevronBtn =
+      rowButtons[0] ??
+      (row.closest('button, [role="button"]') as HTMLElement | null) ??
+      row;
+
+    const btnCs = window.getComputedStyle(chevronBtn);
+    const isBlueExpanded = isBluishRgb(btnCs.backgroundColor);
+    const ariaExpanded = chevronBtn.getAttribute('aria-expanded') === 'true';
+    const nextSiblingText = cleanText(row.parentElement?.nextElementSibling?.textContent);
+    const siblingIsOpen =
+      /chapter/i.test(nextSiblingText) && /topics/i.test(nextSiblingText) && rowRect.height < 130;
+
+    const expanded = ariaExpanded || isBlueExpanded || siblingIsOpen;
+    const title = cleanText(row.textContent)
+      .replace(/unlocked topics.*$/i, '')
+      .replace(/^\d+\s*/, '')
+      .trim()
+      .slice(0, 80);
+
+    results.push({ row, toggleBtn: chevronBtn, title, unlocked, total, expanded });
+  }
+
+  return results;
+}
+
 /**
  * Clicks the next unlocked uncompleted Topic CHECK badge, or expands the next
  * incomplete Chapter / Module accordion on the Rateed AI dashboard.
@@ -671,100 +758,68 @@ function getTopicCardTitle(badge: HTMLElement): string | undefined {
 export function openNextPendingTopic(skipTopicTitles: string[] = []): {
   opened: boolean;
   topicTitle?: string;
+  expandedModule?: boolean;
 } {
   const skipSet = new Set(skipTopicTitles.map((t) => t.toLowerCase().trim()));
+  const modules = findModuleAccordionRows();
+  const expandedModule = modules.find((m) => m.expanded) ?? null;
+  const openModuleIsComplete = Boolean(expandedModule && expandedModule.unlocked >= expandedModule.total);
 
   // 1. Pending unlocked Topic CHECK badge inside currently open module
-  const checkBadges = Array.from(document.querySelectorAll('button, div, span'))
-    .filter(isVisible)
-    .filter((el) => /^check$/i.test(cleanText(el.textContent)));
+  //    (skip if the currently expanded module is already 100% done like 12/12!)
+  if (!openModuleIsComplete) {
+    const checkBadges = Array.from(document.querySelectorAll('button, div, span'))
+      .filter(isVisible)
+      .filter((el) => /^check$/i.test(cleanText(el.textContent)));
 
-  // Deduplicate badges that map to the same clickable root
-  const seenRoots = new Set<HTMLElement>();
-  for (const badge of checkBadges) {
-    const root = findBadgeRootWithIcon(badge);
-    if (seenRoots.has(root)) continue;
-    seenRoots.add(root);
+    const seenRoots = new Set<HTMLElement>();
+    for (const badge of checkBadges) {
+      const root = findBadgeRootWithIcon(badge);
+      if (seenRoots.has(root)) continue;
+      seenRoots.add(root);
 
-    if (isCheckBadgeCompleted(badge)) continue;
-    if (isTopicCardLocked(badge)) continue;
+      if (isCheckBadgeCompleted(badge)) continue;
+      if (isTopicCardLocked(badge)) continue;
 
-    const cardTitle = getTopicCardTitle(badge);
-    if (cardTitle && skipSet.has(cardTitle.toLowerCase().trim())) continue;
+      const cardTitle = getTopicCardTitle(badge);
+      if (cardTitle && skipSet.has(cardTitle.toLowerCase().trim())) continue;
 
-    root.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    root.click();
-    return { opened: true, topicTitle: cardTitle };
-  }
-
-  // 2. Incomplete Chapter card (X OF Y where X < Y) that hasn't already been skipped
-  const chapterCards = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
-    (el) => {
-      if (!isVisible(el)) return false;
-      const t = cleanText(el.textContent);
-      return /concept checks/i.test(t) && /\d+\s+of\s+\d+/i.test(t) && t.length < 180;
+      root.scrollIntoView({ behavior: 'auto', block: 'center' });
+      root.click();
+      return { opened: true, topicTitle: cardTitle };
     }
-  );
-  for (const card of chapterCards) {
-    const t = cleanText(card.textContent);
-    const match = t.match(/(\d+)\s+of\s+(\d+)/i);
-    if (match && Number(match[1]) < Number(match[2])) {
-      const title = t.replace(/concept checks.*$/i, '').trim().slice(0, 80);
-      if (title && skipSet.has(title.toLowerCase().trim())) continue;
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      (card as HTMLElement).click();
-      return { opened: true, topicTitle: title };
+
+    // 2. Incomplete Chapter card (X OF Y where X < Y) that hasn't already been skipped
+    const chapterCards = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
+      (el) => {
+        if (!isVisible(el)) return false;
+        const t = cleanText(el.textContent);
+        return /concept checks/i.test(t) && /\d+\s+of\s+\d+/i.test(t) && t.length < 180;
+      }
+    );
+    for (const card of chapterCards) {
+      const t = cleanText(card.textContent);
+      const match = t.match(/(\d+)\s+of\s+(\d+)/i);
+      if (match && Number(match[1]) < Number(match[2])) {
+        const title = t.replace(/concept checks.*$/i, '').trim().slice(0, 80);
+        if (title && skipSet.has(title.toLowerCase().trim())) continue;
+        card.scrollIntoView({ behavior: 'auto', block: 'center' });
+        (card as HTMLElement).click();
+        return { opened: true, topicTitle: title };
+      }
     }
   }
 
   // 3. Collapsed Module accordion with "UNLOCKED TOPICS - X/Y" where X < Y
-  // (also detects orange chevron button on collapsed modules vs blue chevron on expanded)
-  const accordions = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
-    (el) => {
-      if (!isVisible(el)) return false;
-      const t = cleanText(el.textContent);
-      return /unlocked topics\s*-\s*\d+\s*\/\s*\d+/i.test(t) && t.length < 180;
-    }
-  );
-  const seenAcc = new Set<HTMLElement>();
-  for (const acc of accordions) {
-    const t = cleanText(acc.textContent);
-    const match = t.match(/unlocked topics\s*-\s*(\d+)\s*\/\s*(\d+)/i);
-    if (!match) continue;
-    const unlocked = Number(match[1]);
-    const total = Number(match[2]);
-    if (unlocked >= total) continue;
+  //    Clicks the rightmost orange chevron arrow button directly!
+  for (const mod of modules) {
+    if (mod.expanded) continue;
+    if (mod.unlocked >= mod.total) continue;
+    if (mod.title && skipSet.has(mod.title.toLowerCase().trim())) continue;
 
-    // Walk up to the accordion header row containing both title, badge, and chevron button
-    let row: HTMLElement = acc as HTMLElement;
-    for (let d = 0; d < 4 && row.parentElement && row.parentElement !== document.body; d += 1) {
-      const rect = row.getBoundingClientRect();
-      if (rect.width >= 480 && rect.height >= 44 && rect.height <= 110) break;
-      row = row.parentElement;
-    }
-    if (seenAcc.has(row)) continue;
-    seenAcc.add(row);
-
-    const title = cleanText(row.textContent).replace(/unlocked topics.*$/i, '').trim().slice(0, 80);
-    if (title && skipSet.has(title.toLowerCase().trim())) continue;
-
-    const toggleBtn =
-      (row.querySelector('button') as HTMLElement | null) ??
-      (row.closest('button, [role="button"]') as HTMLElement | null) ??
-      row;
-
-    // Skip if already expanded
-    if (toggleBtn.getAttribute('aria-expanded') === 'true') continue;
-    const btnBg = window.getComputedStyle(toggleBtn).backgroundColor;
-    // On Rateed AI, expanded module chevrons are blue; collapsed chevrons are orange
-    const rgb = btnBg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (rgb && Number(rgb[3]) > Number(rgb[1]) * 1.3 && Number(rgb[3]) > 140) {
-      continue;
-    }
-
-    toggleBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    toggleBtn.click();
-    return { opened: true, topicTitle: title };
+    mod.toggleBtn.scrollIntoView({ behavior: 'auto', block: 'center' });
+    mod.toggleBtn.click();
+    return { opened: true, topicTitle: mod.title, expandedModule: true };
   }
 
   return { opened: false };

@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   requestTimeoutMs: 20000,
   retryLimit: 2,
   reviewConfidenceThreshold: 0.75,
-  actionDelayMs: 900,
+  actionDelayMs: 350,
   gradedIndicators: [
     'proctor',
     'proctored',

@@ -71,7 +71,7 @@ if (!(window as unknown as Record<string, boolean>)[GLOBAL_FLAG]) {
               });
               break;
             }
-            target.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.element.scrollIntoView({ behavior: 'auto', block: 'center' });
             target.element.click();
             sendResponse({ ok: true, data: { label: target.option.label } });
             break;

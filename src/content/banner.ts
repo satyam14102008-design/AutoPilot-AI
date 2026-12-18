@@ -1,6 +1,10 @@
 const HOST_ID = 'autopilot-ai-auto-banner';
 
 export function setAutoBanner(active: boolean, statusText: string, reason?: string): void {
+  // Remove any orphaned duplicate banners left after extension reload
+  document.querySelectorAll(`[id="${HOST_ID}"]`).forEach((node, idx) => {
+    if (idx > 0) node.remove();
+  });
   const existing = document.getElementById(HOST_ID);
   if (!active) {
     existing?.remove();

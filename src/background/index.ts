@@ -85,6 +85,11 @@ chrome.runtime.onMessage.addListener(
             sendResponse({ ok: true, data: await controller.resetSession() });
             break;
 
+          case 'AGENT_RESET_AND_START':
+            await controller.resetSession();
+            sendResponse({ ok: true, data: await controller.startAgent(false) });
+            break;
+
           case 'REVIEW_APPROVE':
             sendResponse({ ok: true, data: await controller.approveReview(message.optionIndex) });
             break;

@@ -13,6 +13,7 @@ let selectedOverride: number | null = null;
 let lastQuestionId: string | null = null;
 let showAutoConfirm = false;
 let autoConfirmChecked = false;
+let lastRenderKey = '';
 let initialized = false;
 
 function getMountParent(): HTMLElement {
@@ -125,6 +126,32 @@ function render(): void {
   const q = snap?.currentQuestion ?? null;
   const rec = snap?.currentRecommendation ?? null;
 
+  // Skip redundant Shadow DOM re-renders to eliminate lag/flicker
+  const renderKey = JSON.stringify([
+    isExpanded,
+    status,
+    cfg?.mode,
+    cfg?.highlightEnabled,
+    cfg?.inPageOverlayEnabled,
+    Boolean(cfg?.geminiApiKey?.trim()),
+    showAutoConfirm,
+    autoConfirmChecked,
+    q?.id,
+    q?.currentIndex,
+    q?.totalQuestions,
+    rec?.matchedOptionIndex,
+    rec?.confidence,
+    selectedOverride,
+    snap?.session.detected,
+    snap?.session.analyzed,
+    snap?.session.completed,
+    snap?.lastError?.message,
+  ]);
+  if (renderKey === lastRenderKey && shadowRoot.childNodes.length > 0) {
+    return;
+  }
+  lastRenderKey = renderKey;
+
   if (q?.id !== lastQuestionId) {
     lastQuestionId = q?.id ?? null;
     selectedOverride = null;
@@ -198,7 +225,7 @@ function render(): void {
         <button type="button" class="btn ghost" data-action="reset">Reset</button>
       </div>
     `;
-  } else if (q && rec) {
+  } else if (q && rec && (status === 'AwaitingReview' || status === 'Running' || status === 'Paused')) {
     const optsHtml = q.options
       .map((opt) => {
         const isPick = rec.matchedOptionIndex === opt.index;
@@ -256,6 +283,16 @@ function render(): void {
         <button type="button" class="btn danger" data-action="stop">Emergency Stop</button>
       </div>
     `;
+  } else if (status === 'Completed') {
+    bodyHtml = `
+      <div class="stats">
+        <div class="stat"><div class="stat-v">${snap?.session.detected ?? 0}</div><div class="stat-l">Detected</div></div>
+        <div class="stat"><div class="stat-v">${snap?.session.analyzed ?? 0}</div><div class="stat-l">Analyzed</div></div>
+        <div class="stat"><div class="stat-v">${snap?.session.completed ?? 0}</div><div class="stat-l">Done</div></div>
+      </div>
+      <div class="notice ok">Session completed cleanly.</div>
+      <button type="button" class="btn primary full" data-action="reset-and-start">Reset &amp; Start Next</button>
+    `;
   } else {
     bodyHtml = `
       <div class="stats">
@@ -263,8 +300,8 @@ function render(): void {
         <div class="stat"><div class="stat-v">${snap?.session.analyzed ?? 0}</div><div class="stat-l">Analyzed</div></div>
         <div class="stat"><div class="stat-v">${snap?.session.completed ?? 0}</div><div class="stat-l">Done</div></div>
       </div>
-      <button type="button" class="btn primary full" data-action="analyze">Analyze Current Question</button>
-      <button type="button" class="btn secondary full" data-action="start">Launch Agent (${escapeHtml(modeLabel)})</button>
+      <button type="button" class="btn primary full" data-action="reset-and-start">Reset &amp; Start (${escapeHtml(modeLabel)})</button>
+      <button type="button" class="btn secondary full" data-action="analyze">Analyze Current Question</button>
     `;
   }
 
@@ -304,6 +341,9 @@ function render(): void {
         <button type="button" class="link-btn" data-action="toggle-highlight">
           ${hlChecked ? 'Highlight: ON' : 'Highlight: OFF'}
         </button>
+        <button type="button" class="link-btn muted" data-action="reset" title="Clear state & re-detect page">
+          Reset
+        </button>
         <span class="mono-dim">Alt+Shift+A</span>
       </div>
     </div>
@@ -340,7 +380,14 @@ function handleShadowClick(event: Event): void {
       sendBg({ type: 'AGENT_RETRY' });
       break;
     case 'reset':
+      selectedOverride = null;
+      lastRenderKey = '';
       sendBg({ type: 'AGENT_RESET_SESSION' });
+      break;
+    case 'reset-and-start':
+      selectedOverride = null;
+      lastRenderKey = '';
+      sendBg({ type: 'AGENT_RESET_AND_START' });
       break;
     case 'approve': {
       const idx =
@@ -557,6 +604,9 @@ function baseStyles(): string {
     }
     .notice.warn { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.35); color: #FBBF24; }
     .notice.err { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.35); color: #F87171; }
+    .notice.ok { background: rgba(52,211,153,0.12); border-color: rgba(52,211,153,0.35); color: #34D399; }
+    .link-btn.muted { color: #A1A1AA; }
+    .link-btn.muted:hover { color: #F8FAFC; }
     .notice-sub { margin-top: 2px; font-size: 11px; opacity: 0.9; }
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .stat {
@@ -670,6 +720,7 @@ export function initInPageOverlay(): void {
   });
 
   document.addEventListener('fullscreenchange', () => {
+    lastRenderKey = '';
     render();
   });
 

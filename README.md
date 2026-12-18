@@ -26,12 +26,16 @@ No backend, database, account system, dummy data, hardcoded API keys, or stealth
 - Node.js **18+** (`node -v`)
 - Google Chrome (Desktop)
 
-### 1. Build the extension
+### 1. Clone and build the extension
 ```bash
+git clone https://github.com/satyam14102008-design/AutoPilot-AI.git
+cd AutoPilot-AI
 npm install
 npm run build
 ```
 This generates icons (`public/icons/icon-*.png`), compiles the React UI pages, background service worker, and self-contained content script into `dist/`, and runs TypeScript type checking.
+
+> **Using on Rateed AI fullscreen mode?** Open the visible **AutoPilot AI** floating pill in the bottom-right corner (or press **`Alt+Shift+A`**). You can switch to **Authorized Auto** after confirming the practice/rules checkbox, use **Stop** or **Reset & Start** to clear stale state instantly, and turn the overlay off anytime in Settings.
 
 ### 2. Load unpacked in Chrome Developer Mode
 1. Open `chrome://extensions` in Chrome.

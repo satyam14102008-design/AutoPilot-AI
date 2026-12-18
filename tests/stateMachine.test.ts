@@ -90,6 +90,8 @@ describe('State machine transitions', () => {
     s = transitionSnapshot(s, { type: 'EMERGENCY_STOP', now: 4500 });
     expect(s.status).toBe('Idle');
     expect(s.autoBannerActive).toBe(false);
+    expect(s.currentQuestion).toBeNull();
+    expect(s.currentRecommendation).toBeNull();
     expect(s.session.elapsedMs).toBe(3500);
   });
 

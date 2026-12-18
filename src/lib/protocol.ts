@@ -316,6 +316,7 @@ export type ExtensionCommand =
   | { type: 'AGENT_EMERGENCY_STOP' }
   | { type: 'AGENT_RETRY' }
   | { type: 'AGENT_RESET_SESSION' }
+  | { type: 'AGENT_RESET_AND_START' }
   | { type: 'REVIEW_APPROVE'; optionIndex?: number }
   | { type: 'REVIEW_CHOOSE_OTHER'; optionIndex: number }
   | { type: 'REVIEW_SKIP' }

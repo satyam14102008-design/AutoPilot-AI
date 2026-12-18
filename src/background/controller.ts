@@ -81,6 +81,7 @@ export class AgentController {
   private snapshot: AgentSnapshot | null = null;
   private abortController: AbortController | null = null;
   private runLoopActive = false;
+  private activeRunToken = 0;
   private singleShotMode = false;
   private processedQuestionIds = new Set<string>();
   private visitedTopicTitles = new Set<string>();
@@ -306,6 +307,7 @@ export class AgentController {
 
     this.abortController?.abort();
     this.abortController = new AbortController();
+    const token = ++this.activeRunToken;
 
     await this.dispatch({ type: 'START', now: Date.now() });
     await recordLog(
@@ -328,18 +330,20 @@ export class AgentController {
       );
     }
 
-    void this.runLoop();
+    void this.runLoop(token);
     return this.snapshot!;
   }
 
-  private async runLoop(): Promise<void> {
-    if (this.runLoopActive) return;
+  private async runLoop(token: number): Promise<void> {
+    if (this.runLoopActive && token !== this.activeRunToken) return;
     this.runLoopActive = true;
 
+    const isStale = () => token !== this.activeRunToken || this.snapshot?.status !== 'Running';
+
     try {
-      while (this.snapshot?.status === 'Running') {
+      while (!isStale()) {
         const signal = this.abortController?.signal;
-        if (signal?.aborted) break;
+        if (signal?.aborted || isStale()) break;
 
         const settings = await getSettings();
         const tab = await this.findRateedTab();
@@ -726,11 +730,13 @@ export class AgentController {
           signal
         );
 
-        if (this.snapshot?.status !== 'Running') break;
-        await delay(Math.max(450, settings.actionDelayMs), signal);
+        if (isStale()) break;
+        await delay(Math.max(400, Math.round(settings.actionDelayMs * 0.75)), signal);
       }
     } finally {
-      this.runLoopActive = false;
+      if (token === this.activeRunToken) {
+        this.runLoopActive = false;
+      }
     }
   }
 
@@ -971,10 +977,11 @@ export class AgentController {
     // Resume loop to inspect next question (or next module if enabled in auto mode)
     if (!this.singleShotMode || !nextRes.data?.wasSubmit) {
       this.abortController = new AbortController();
+      const token = ++this.activeRunToken;
       if (settings.mode === 'authorized-auto' && !this.singleShotMode) {
         await this.syncBanner(tabId, true, 'Authorized Practice Auto Mode active');
       }
-      void this.runLoop();
+      void this.runLoop(token);
     }
     return this.snapshot!;
   }
@@ -993,13 +1000,16 @@ export class AgentController {
       await this.sendToTab(tabId, { type: 'ACTION_CLICK_NEXT_OR_SUBMIT' });
       await delay(500);
       this.abortController = new AbortController();
-      void this.runLoop();
+      const token = ++this.activeRunToken;
+      void this.runLoop(token);
     }
     return this.snapshot!;
   }
 
   async pause(): Promise<AgentSnapshot> {
     await this.ensureHydrated();
+    this.activeRunToken += 1;
+    this.runLoopActive = false;
     this.abortController?.abort();
     await this.syncBanner(this.snapshot?.activeTabId ?? null, false, '');
     await recordLog('warning', 'paused', 'Agent paused by user.');
@@ -1016,14 +1026,20 @@ export class AgentController {
         await this.syncBanner(next.activeTabId, true, 'Authorized Practice Auto Mode active');
       }
       this.abortController = new AbortController();
-      void this.runLoop();
+      const token = ++this.activeRunToken;
+      void this.runLoop(token);
     }
     return next;
   }
 
   async emergencyStop(): Promise<AgentSnapshot> {
     await this.ensureHydrated();
+    this.activeRunToken += 1;
+    this.runLoopActive = false;
     this.abortController?.abort();
+    this.processedQuestionIds.clear();
+    this.visitedTopicTitles.clear();
+    this.lastOpenedTopicTitle = null;
     const tabId = this.snapshot?.activeTabId ?? null;
     if (tabId) {
       await this.sendToTab(tabId, { type: 'HIGHLIGHT_CLEAR' });
@@ -1178,13 +1194,19 @@ export class AgentController {
 
   async resetSession(): Promise<AgentSnapshot> {
     await this.ensureHydrated();
+    this.activeRunToken += 1;
+    this.runLoopActive = false;
     this.abortController?.abort();
     this.processedQuestionIds.clear();
+    this.visitedTopicTitles.clear();
+    this.lastOpenedTopicTitle = null;
     if (this.snapshot?.activeTabId) {
       await this.sendToTab(this.snapshot.activeTabId, { type: 'HIGHLIGHT_CLEAR' });
       await this.syncBanner(this.snapshot.activeTabId, false, '');
     }
-    return this.dispatch({ type: 'RESET_SESSION' });
+    const next = await this.dispatch({ type: 'RESET_SESSION' });
+    await this.refreshTab();
+    return next;
   }
 
   async applySettingsPatch(patch: Partial<Settings>): Promise<Settings> {

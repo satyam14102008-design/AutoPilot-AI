@@ -252,7 +252,10 @@ export function transitionSnapshot(
         ...state,
         status: 'Idle',
         autoBannerActive: false,
+        currentQuestion: null,
+        currentRecommendation: null,
         review: null,
+        lastError: null,
         session: {
           ...state.session,
           endedAt: state.session.startedAt ? event.now : null,

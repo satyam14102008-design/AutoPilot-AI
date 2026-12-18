@@ -616,28 +616,50 @@ export function extractCurrentQuestion(): {
   return { question, options, modal };
 }
 
+function findSingleTopicCard(el: HTMLElement): HTMLElement {
+  // Walk up strictly until we find the single Topic card containing this badge
+  // (width >= 200, height 60..240) — NEVER walk up into the full Topics list!
+  let current: HTMLElement | null = el;
+  for (let depth = 0; depth < 6 && current && current !== document.body; depth += 1) {
+    const rect = current.getBoundingClientRect();
+    const startCount = (current.textContent ?? '').match(/start learning/gi)?.length ?? 0;
+    if (startCount === 1 && rect.width >= 200 && rect.height >= 60 && rect.height <= 260) {
+      return current;
+    }
+    if (startCount > 1) break;
+    current = current.parentElement;
+  }
+  return el;
+}
+
 function isTopicCardLocked(el: HTMLElement): boolean {
-  const card = el.closest('[class*="card" i], [class*="topic" i], div')?.parentElement ?? el;
+  const card = findSingleTopicCard(el);
+  if (card === el) return false;
   const html = card.innerHTML.toLowerCase();
-  return (
+  if (
     card.hasAttribute('disabled') ||
     card.getAttribute('aria-disabled') === 'true' ||
     /lucide-lock|icon-lock|data-icon="lock"|fa-lock/.test(html)
+  ) {
+    return true;
+  }
+  // Also check if this card's own "START LEARNING" button is disabled/greyed out
+  const startBtn = Array.from(card.querySelectorAll('button, [role="button"], div')).find((n) =>
+    /^start learning$/i.test(cleanText(n.textContent))
   );
+  if (startBtn instanceof HTMLButtonElement && startBtn.disabled) return true;
+  if (startBtn?.getAttribute('aria-disabled') === 'true') return true;
+  return false;
 }
 
 function getTopicCardTitle(badge: HTMLElement): string | undefined {
-  let current: HTMLElement | null = badge;
-  for (let depth = 0; depth < 6 && current && current !== document.body; depth += 1) {
-    const rect = current.getBoundingClientRect();
-    if (rect.width >= 200 && rect.height >= 60 && rect.height <= 220) {
-      const text = cleanText(current.textContent)
-        .replace(/\bstart learning\b/gi, '')
-        .replace(/\bcheck\b/gi, '')
-        .trim();
-      if (text.length >= 3) return text.slice(0, 100);
-    }
-    current = current.parentElement;
+  const card = findSingleTopicCard(badge);
+  if (card !== badge) {
+    const text = cleanText(card.textContent)
+      .replace(/\bstart learning\b/gi, '')
+      .replace(/\bcheck\b/gi, '')
+      .trim();
+    if (text.length >= 3) return text.slice(0, 100);
   }
   return undefined;
 }
@@ -696,28 +718,53 @@ export function openNextPendingTopic(skipTopicTitles: string[] = []): {
   }
 
   // 3. Collapsed Module accordion with "UNLOCKED TOPICS - X/Y" where X < Y
+  // (also detects orange chevron button on collapsed modules vs blue chevron on expanded)
   const accordions = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
     (el) => {
       if (!isVisible(el)) return false;
       const t = cleanText(el.textContent);
-      return /unlocked topics\s*-\s*\d+\s*\/\s*\d+/i.test(t) && t.length < 160;
+      return /unlocked topics\s*-\s*\d+\s*\/\s*\d+/i.test(t) && t.length < 180;
     }
   );
+  const seenAcc = new Set<HTMLElement>();
   for (const acc of accordions) {
     const t = cleanText(acc.textContent);
     const match = t.match(/unlocked topics\s*-\s*(\d+)\s*\/\s*(\d+)/i);
-    if (match && Number(match[1]) < Number(match[2])) {
-      const title = t.replace(/unlocked topics.*$/i, '').trim().slice(0, 80);
-      if (title && skipSet.has(title.toLowerCase().trim())) continue;
-      const toggleBtn =
-        (acc.querySelector('button') as HTMLElement | null) ??
-        (acc.closest('button, [role="button"]') as HTMLElement | null) ??
-        (acc as HTMLElement);
-      if (toggleBtn.getAttribute('aria-expanded') === 'true') continue;
-      toggleBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      toggleBtn.click();
-      return { opened: true, topicTitle: title };
+    if (!match) continue;
+    const unlocked = Number(match[1]);
+    const total = Number(match[2]);
+    if (unlocked >= total) continue;
+
+    // Walk up to the accordion header row containing both title, badge, and chevron button
+    let row: HTMLElement = acc as HTMLElement;
+    for (let d = 0; d < 4 && row.parentElement && row.parentElement !== document.body; d += 1) {
+      const rect = row.getBoundingClientRect();
+      if (rect.width >= 480 && rect.height >= 44 && rect.height <= 110) break;
+      row = row.parentElement;
     }
+    if (seenAcc.has(row)) continue;
+    seenAcc.add(row);
+
+    const title = cleanText(row.textContent).replace(/unlocked topics.*$/i, '').trim().slice(0, 80);
+    if (title && skipSet.has(title.toLowerCase().trim())) continue;
+
+    const toggleBtn =
+      (row.querySelector('button') as HTMLElement | null) ??
+      (row.closest('button, [role="button"]') as HTMLElement | null) ??
+      row;
+
+    // Skip if already expanded
+    if (toggleBtn.getAttribute('aria-expanded') === 'true') continue;
+    const btnBg = window.getComputedStyle(toggleBtn).backgroundColor;
+    // On Rateed AI, expanded module chevrons are blue; collapsed chevrons are orange
+    const rgb = btnBg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (rgb && Number(rgb[3]) > Number(rgb[1]) * 1.3 && Number(rgb[3]) > 140) {
+      continue;
+    }
+
+    toggleBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toggleBtn.click();
+    return { opened: true, topicTitle: title };
   }
 
   return { opened: false };

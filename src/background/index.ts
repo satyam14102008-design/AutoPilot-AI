@@ -39,11 +39,16 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
 chrome.runtime.onMessage.addListener(
   (
     message: ExtensionCommand,
-    _sender,
+    sender,
     sendResponse: (response: CommandResponse) => void
   ) => {
     if (!message || typeof message !== 'object' || !('type' in message)) {
       return false;
+    }
+
+    const senderTabId = sender.tab?.id ?? null;
+    if (senderTabId) {
+      controller.setPreferredTabId(senderTabId);
     }
 
     (async () => {
@@ -86,7 +91,7 @@ chrome.runtime.onMessage.addListener(
             break;
 
           case 'AGENT_RESET_AND_START':
-            await controller.resetSession();
+            await controller.resetSession(true);
             sendResponse({ ok: true, data: await controller.startAgent(false) });
             break;
 

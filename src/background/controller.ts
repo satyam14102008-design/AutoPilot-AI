@@ -80,7 +80,12 @@ function makeError(
 export class AgentController {
   private snapshot: AgentSnapshot | null = null;
   private abortController: AbortController | null = null;
+  private preferredTabId: number | null = null;
   private runLoopActive = false;
+
+  setPreferredTabId(tabId: number): void {
+    this.preferredTabId = tabId;
+  }
   private activeRunToken = 0;
   private singleShotMode = false;
   private processedQuestionIds = new Set<string>();
@@ -144,6 +149,18 @@ export class AgentController {
 
   private async findRateedTab(): Promise<chrome.tabs.Tab | null> {
     try {
+      // Prefer the exact tab the user clicked inside (even in multi-window / fullscreen setups)
+      if (this.preferredTabId !== null) {
+        try {
+          const tab = await chrome.tabs.get(this.preferredTabId);
+          if (tab?.id && tab.url?.startsWith(RATEED_ORIGIN)) {
+            return tab;
+          }
+        } catch {
+          this.preferredTabId = null;
+        }
+      }
+
       const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
       const active = activeTabs[0];
       if (active?.id && active.url?.startsWith(RATEED_ORIGIN)) {
@@ -1232,7 +1249,7 @@ export class AgentController {
     return result;
   }
 
-  async resetSession(): Promise<AgentSnapshot> {
+  async resetSession(skipRefresh = false): Promise<AgentSnapshot> {
     await this.ensureHydrated();
     this.activeRunToken += 1;
     this.runLoopActive = false;
@@ -1247,7 +1264,9 @@ export class AgentController {
       await this.syncBanner(this.snapshot.activeTabId, false, '');
     }
     const next = await this.dispatch({ type: 'RESET_SESSION' });
-    await this.refreshTab();
+    if (!skipRefresh) {
+      await this.refreshTab();
+    }
     return next;
   }
 

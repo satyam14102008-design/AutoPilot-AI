@@ -125,7 +125,10 @@ if (!(window as unknown as Record<string, boolean>)[GLOBAL_FLAG]) {
           }
 
           case 'ACTION_OPEN_NEXT_TOPIC': {
-            const result = openNextPendingTopic(message.skipTopicTitles);
+            const result = openNextPendingTopic(
+              message.skipTopicTitles,
+              Boolean(message.forceNextContainer)
+            );
             sendResponse({ ok: true, data: result });
             break;
           }

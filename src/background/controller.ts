@@ -86,6 +86,8 @@ export class AgentController {
   private processedQuestionIds = new Set<string>();
   private visitedTopicTitles = new Set<string>();
   private lastOpenedTopicTitle: string | null = null;
+  private consecutiveReviewCloses = 0;
+  private unlockWaitAttempts = 0;
 
   async ensureHydrated(): Promise<AgentSnapshot> {
     if (!this.snapshot) {
@@ -303,6 +305,8 @@ export class AgentController {
       this.processedQuestionIds.clear();
       this.visitedTopicTitles.clear();
       this.lastOpenedTopicTitle = null;
+      this.consecutiveReviewCloses = 0;
+      this.unlockWaitAttempts = 0;
     }
 
     this.abortController?.abort();
@@ -418,7 +422,7 @@ export class AgentController {
               `Dismissed Concept Check summary${dismissRes.data?.label ? ` ("${dismissRes.data.label}")` : ''} — advancing to next topic.`
             );
             this.processedQuestionIds.clear();
-            await delay(Math.max(300, Math.round(settings.actionDelayMs * 0.9)), signal);
+            await delay(Math.max(900, settings.actionDelayMs), signal);
             continue;
           }
 
@@ -428,6 +432,7 @@ export class AgentController {
 
         // Handle already-completed "REVIEW X OF Y" modal (close it and skip that topic!)
         if (page.hasReviewScreen) {
+          this.consecutiveReviewCloses += 1;
           if (this.lastOpenedTopicTitle) {
             this.visitedTopicTitles.add(this.lastOpenedTopicTitle);
             this.lastOpenedTopicTitle = null;
@@ -442,7 +447,7 @@ export class AgentController {
               'skipped_completed_review',
               `Closed completed Review modal${closeRes.data?.label ? ` ("${closeRes.data.label}")` : ''} — moving to next pending topic.`
             );
-            await delay(Math.max(250, Math.round(settings.actionDelayMs * 0.7)), signal);
+            await delay(Math.max(600, Math.round(settings.actionDelayMs * 0.7)), signal);
             continue;
           }
           await this.finalizeSession('Completed', 'Topic is already completed (Review mode).');
@@ -479,17 +484,25 @@ export class AgentController {
               break;
             }
 
+            const forceNextContainer = this.consecutiveReviewCloses >= 2;
             const openRes = await this.sendToTab<{
               opened: boolean;
               topicTitle?: string;
               expandedModule?: boolean;
+              switchedChapter?: boolean;
+              waitingForUnlock?: boolean;
             }>(tab.id, {
               type: 'ACTION_OPEN_NEXT_TOPIC',
               skipTopicTitles: [...this.visitedTopicTitles],
+              forceNextContainer,
             });
 
             if (openRes.ok && openRes.data?.opened) {
-              if (openRes.data.topicTitle && !openRes.data.expandedModule) {
+              this.unlockWaitAttempts = 0;
+              if (openRes.data.expandedModule || openRes.data.switchedChapter) {
+                this.consecutiveReviewCloses = 0;
+                this.lastOpenedTopicTitle = null;
+              } else if (openRes.data.topicTitle) {
                 this.lastOpenedTopicTitle = openRes.data.topicTitle;
               }
               await this.dispatch({ type: 'MODULE_ADVANCED' });
@@ -498,12 +511,30 @@ export class AgentController {
                 'authorized_action_verified',
                 openRes.data.expandedModule
                   ? `Expanded next module${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
-                  : `Opened next pending topic${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
+                  : openRes.data.switchedChapter
+                    ? `Switched to next chapter${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
+                    : `Opened next pending topic${openRes.data.topicTitle ? `: ${openRes.data.topicTitle}` : ''}`
               );
-              await delay(Math.max(350, settings.actionDelayMs), signal);
+              await delay(Math.max(800, settings.actionDelayMs), signal);
               continue;
             }
 
+            if (openRes.ok && openRes.data?.waitingForUnlock && this.unlockWaitAttempts < 4) {
+              this.unlockWaitAttempts += 1;
+              await recordLog(
+                'info',
+                'waiting_for_unlock',
+                `Waiting for next topic to unlock in current chapter (attempt ${this.unlockWaitAttempts}/4)…`
+              );
+              // Clear visited list on retry 3 in case a topic was momentarily stale
+              if (this.unlockWaitAttempts === 3) {
+                this.visitedTopicTitles.clear();
+              }
+              await delay(900, signal);
+              continue;
+            }
+
+            this.unlockWaitAttempts = 0;
             await this.finalizeSession('Completed', 'All unlocked Concept Checks appear complete.');
             break;
           }
@@ -579,6 +610,7 @@ export class AgentController {
 
         const isNew = !this.processedQuestionIds.has(effectiveQuestion.id);
         this.processedQuestionIds.add(effectiveQuestion.id);
+        this.consecutiveReviewCloses = 0;
 
         await this.dispatch({
           type: 'QUESTION_DETECTED',
@@ -737,7 +769,7 @@ export class AgentController {
         );
 
         if (isStale()) break;
-        await delay(Math.max(150, Math.round(settings.actionDelayMs * 0.5)), signal);
+        await delay(Math.max(400, Math.round(settings.actionDelayMs * 0.75)), signal);
       }
     } finally {
       if (token === this.activeRunToken) {
@@ -778,7 +810,7 @@ export class AgentController {
         };
       }
       lastError = nextRes.error ?? 'Next/Submit button not clickable yet.';
-      await delay(180, signal);
+      await delay(350, signal);
     }
     return { ok: false, clicked: false, error: lastError };
   }
@@ -790,9 +822,9 @@ export class AgentController {
     signal?: AbortSignal
   ): Promise<boolean> {
     const manuallyMarked = this.isManuallyGraded(this.snapshot?.activeTabUrl);
-    for (let attempt = 0; attempt < 12; attempt += 1) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       if (signal?.aborted || this.snapshot?.status !== 'Running') return true;
-      await delay(180, signal);
+      await delay(350, signal);
       const inspectRes = await this.sendToTab<PageInspection>(tabId, {
         type: 'PAGE_INSPECT',
         gradedIndicators: settings.gradedIndicators,
@@ -852,7 +884,7 @@ export class AgentController {
       `Selected option ${question.options[optionIndex]?.label ?? optionIndex + 1}`
     );
 
-    await delay(Math.max(150, Math.round(settings.actionDelayMs * 0.5)), signal);
+    await delay(Math.max(300, Math.round(settings.actionDelayMs / 2)), signal);
     if (signal?.aborted || this.snapshot?.status === 'Paused' || this.snapshot?.status === 'Idle') {
       return;
     }
@@ -909,7 +941,7 @@ export class AgentController {
 
     if (isFinal) {
       this.processedQuestionIds.clear();
-      await delay(Math.max(350, Math.round(settings.actionDelayMs * 0.9)), signal);
+      await delay(Math.max(700, Math.round(settings.actionDelayMs * 0.7)), signal);
       return;
     }
 
@@ -1046,6 +1078,8 @@ export class AgentController {
     this.processedQuestionIds.clear();
     this.visitedTopicTitles.clear();
     this.lastOpenedTopicTitle = null;
+    this.consecutiveReviewCloses = 0;
+    this.unlockWaitAttempts = 0;
     const tabId = this.snapshot?.activeTabId ?? null;
     if (tabId) {
       await this.sendToTab(tabId, { type: 'HIGHLIGHT_CLEAR' });
@@ -1206,6 +1240,8 @@ export class AgentController {
     this.processedQuestionIds.clear();
     this.visitedTopicTitles.clear();
     this.lastOpenedTopicTitle = null;
+    this.consecutiveReviewCloses = 0;
+    this.unlockWaitAttempts = 0;
     if (this.snapshot?.activeTabId) {
       await this.sendToTab(this.snapshot.activeTabId, { type: 'HIGHLIGHT_CLEAR' });
       await this.syncBanner(this.snapshot.activeTabId, false, '');

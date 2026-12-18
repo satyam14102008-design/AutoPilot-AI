@@ -86,6 +86,16 @@ describe('Option matcher', () => {
       label: null,
     });
   });
+
+  it('does not misread a sentence starting with "A " as Option A', () => {
+    const opts: ExtractedOption[] = [
+      { index: 0, label: 'A', text: 'Wrong first choice' },
+      { index: 1, label: 'B', text: 'A model optimized for a single specific task' },
+    ];
+    expect(
+      matchOptionByAnswer('A model optimized for a single specific task', opts)
+    ).toEqual({ index: 1, label: 'B' });
+  });
 });
 
 describe('HTTP error classifier', () => {

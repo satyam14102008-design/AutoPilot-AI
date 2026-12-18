@@ -751,27 +751,117 @@ function findModuleAccordionRows(): Array<{
   return results;
 }
 
+interface ChapterCardInfo {
+  element: HTMLElement;
+  title: string;
+  done: number;
+  total: number;
+  active: boolean;
+}
+
+function findChapterCards(): ChapterCardInfo[] {
+  const candidates = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
+    (el) => {
+      if (!isVisible(el)) return false;
+      const t = cleanText(el.textContent);
+      if (!/concept checks/i.test(t) || !/\d+\s+of\s+\d+/i.test(t)) return false;
+      if (t.length > 220) return false;
+      const ccCount = (t.match(/concept checks/gi) ?? []).length;
+      if (ccCount !== 1) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width >= 160 && rect.height >= 58 && rect.height <= 170;
+    }
+  ) as HTMLElement[];
+
+  // Keep only the smallest (tightest) card matching each chapter title
+  const byTitle = new Map<string, { info: ChapterCardInfo; area: number }>();
+  for (const card of candidates) {
+    const t = cleanText(card.textContent);
+    const match = t.match(/(\d+)\s+of\s+(\d+)/i);
+    if (!match) continue;
+    const done = Number(match[1]);
+    const total = Number(match[2]);
+    const title = t.replace(/concept checks.*$/i, '').trim().slice(0, 90);
+    if (title.length < 3) continue;
+
+    const cs = window.getComputedStyle(card);
+    const rect = card.getBoundingClientRect();
+    const area = rect.width * rect.height;
+
+    // On Rateed AI, the currently selected Chapter card has a blue border and light blue tint
+    const cls = (card.className ?? '').toString().toLowerCase();
+    const active =
+      isBluishRgb(cs.borderTopColor) ||
+      isBluishRgb(cs.borderLeftColor) ||
+      isBluishRgb(cs.borderColor) ||
+      isBluishRgb(cs.outlineColor) ||
+      /border-blue|ring-blue|border-sky|border-primary/.test(cls) ||
+      card.getAttribute('aria-selected') === 'true' ||
+      card.getAttribute('aria-current') === 'true';
+
+    const existing = byTitle.get(title.toLowerCase());
+    if (!existing) {
+      byTitle.set(title.toLowerCase(), {
+        info: { element: card, title, done, total, active },
+        area,
+      });
+    } else if (area < existing.area) {
+      byTitle.set(title.toLowerCase(), {
+        info: {
+          element: card,
+          title,
+          done,
+          total,
+          active: active || existing.info.active,
+        },
+        area,
+      });
+    } else if (active && !existing.info.active) {
+      existing.info.active = true;
+    }
+  }
+
+  return Array.from(byTitle.values()).map((entry) => entry.info);
+}
+
 /**
- * Clicks the next unlocked uncompleted Topic CHECK badge, or expands the next
- * incomplete Chapter / Module accordion on the Rateed AI dashboard.
+ * Clicks the next unlocked uncompleted Topic CHECK badge in the ACTIVE incomplete
+ * chapter, switches to the next incomplete Chapter once the active chapter hits X/X,
+ * or expands the next collapsed Module (e.g. Module 5 -> Module 6) once all chapters finish.
  */
-export function openNextPendingTopic(skipTopicTitles: string[] = []): {
+export function openNextPendingTopic(
+  skipTopicTitles: string[] = [],
+  forceNextContainer = false
+): {
   opened: boolean;
   topicTitle?: string;
   expandedModule?: boolean;
+  switchedChapter?: boolean;
+  waitingForUnlock?: boolean;
 } {
   const skipSet = new Set(skipTopicTitles.map((t) => t.toLowerCase().trim()));
   const modules = findModuleAccordionRows();
   const expandedModule = modules.find((m) => m.expanded) ?? null;
-  const openModuleIsComplete = Boolean(expandedModule && expandedModule.unlocked >= expandedModule.total);
+  const chapters = findChapterCards();
+  const incompleteChapters = chapters.filter((c) => c.done < c.total);
+  const activeChapter = chapters.find((c) => c.active) ?? null;
+  const activeChapterIsComplete = Boolean(activeChapter && activeChapter.done >= activeChapter.total);
 
-  // 1. Pending unlocked Topic CHECK badge inside currently open module
-  //    (skip if the currently expanded module is already 100% done like 12/12!)
-  if (!openModuleIsComplete) {
+  // A module is ONLY complete when its own X/Y hits X===Y AND zero chapters remain incomplete.
+  const openModuleIsComplete = Boolean(
+    expandedModule &&
+      expandedModule.unlocked >= expandedModule.total &&
+      incompleteChapters.length === 0
+  );
+
+  // 1. Inside an open incomplete module + incomplete active chapter:
+  //    ALWAYS click the next unlocked pending blue-brain CHECK badge first!
+  if (!openModuleIsComplete && !activeChapterIsComplete && !forceNextContainer) {
     const checkBadges = Array.from(document.querySelectorAll('button, div, span'))
       .filter(isVisible)
       .filter((el) => /^check$/i.test(cleanText(el.textContent)));
 
+    const pendingRoots: Array<{ root: HTMLElement; title?: string; skipped: boolean }> = [];
     const seenRoots = new Set<HTMLElement>();
     for (const badge of checkBadges) {
       const root = findBadgeRootWithIcon(badge);
@@ -782,44 +872,49 @@ export function openNextPendingTopic(skipTopicTitles: string[] = []): {
       if (isTopicCardLocked(badge)) continue;
 
       const cardTitle = getTopicCardTitle(badge);
-      if (cardTitle && skipSet.has(cardTitle.toLowerCase().trim())) continue;
-
-      root.scrollIntoView({ behavior: 'auto', block: 'center' });
-      root.click();
-      return { opened: true, topicTitle: cardTitle };
+      const skipped = Boolean(cardTitle && skipSet.has(cardTitle.toLowerCase().trim()));
+      pendingRoots.push({ root, title: cardTitle, skipped });
     }
 
-    // 2. Incomplete Chapter card (X OF Y where X < Y) that hasn't already been skipped
-    const chapterCards = Array.from(document.querySelectorAll('button, [role="button"], div')).filter(
-      (el) => {
-        if (!isVisible(el)) return false;
-        const t = cleanText(el.textContent);
-        return /concept checks/i.test(t) && /\d+\s+of\s+\d+/i.test(t) && t.length < 180;
-      }
-    );
-    for (const card of chapterCards) {
-      const t = cleanText(card.textContent);
-      const match = t.match(/(\d+)\s+of\s+(\d+)/i);
-      if (match && Number(match[1]) < Number(match[2])) {
-        const title = t.replace(/concept checks.*$/i, '').trim().slice(0, 80);
-        if (title && skipSet.has(title.toLowerCase().trim())) continue;
-        card.scrollIntoView({ behavior: 'auto', block: 'center' });
-        (card as HTMLElement).click();
-        return { opened: true, topicTitle: title };
-      }
+    // Prefer an unskipped pending topic; never leave an unfinished chapter empty-handed
+    const target = pendingRoots.find((p) => !p.skipped);
+    if (target) {
+      target.root.scrollIntoView({ behavior: 'auto', block: 'center' });
+      target.root.click();
+      return { opened: true, topicTitle: target.title };
+    }
+
+    // If the active chapter is still incomplete (e.g. "1 OF 5") and no unlocked badge
+    // is visible yet, wait briefly for Rateed AI to unlock the next topic before switching!
+    if (activeChapter && activeChapter.done < activeChapter.total) {
+      return { opened: false, waitingForUnlock: true };
     }
   }
 
-  // 3. Collapsed Module accordion with "UNLOCKED TOPICS - X/Y" where X < Y
-  //    Clicks the rightmost orange chevron arrow button directly!
-  for (const mod of modules) {
-    if (mod.expanded) continue;
-    if (mod.unlocked >= mod.total) continue;
-    if (mod.title && skipSet.has(mod.title.toLowerCase().trim())) continue;
+  // 2. Active chapter is complete (e.g. "4 OF 4") OR forced advance:
+  //    switch strictly to the next incomplete Chapter INSIDE THIS SAME MODULE!
+  if (!openModuleIsComplete && incompleteChapters.length > 0) {
+    const nextChapter = incompleteChapters.find((c) => !c.active) ?? incompleteChapters[0];
+    if (nextChapter && (!nextChapter.active || forceNextContainer)) {
+      nextChapter.element.scrollIntoView({ behavior: 'auto', block: 'center' });
+      nextChapter.element.click();
+      return { opened: true, topicTitle: nextChapter.title, switchedChapter: true };
+    }
+    return { opened: false, waitingForUnlock: true };
+  }
 
-    mod.toggleBtn.scrollIntoView({ behavior: 'auto', block: 'center' });
-    mod.toggleBtn.click();
-    return { opened: true, topicTitle: mod.title, expandedModule: true };
+  // 3. STRICT GATE: ONLY expand the next module (e.g. Module 6) once the open module
+  //    is genuinely COMPLETE (or no module is currently expanded)!
+  if (!expandedModule || openModuleIsComplete) {
+    for (const mod of modules) {
+      if (mod.expanded) continue;
+      if (mod.unlocked >= mod.total) continue;
+      if (mod.title && skipSet.has(mod.title.toLowerCase().trim()) && !forceNextContainer) continue;
+
+      mod.toggleBtn.scrollIntoView({ behavior: 'auto', block: 'center' });
+      mod.toggleBtn.click();
+      return { opened: true, topicTitle: mod.title, expandedModule: true };
+    }
   }
 
   return { opened: false };

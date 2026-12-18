@@ -118,12 +118,13 @@ export function matchOptionByAnswer(
   const raw = answer.trim();
   const normalized = normalizeText(raw);
 
-  // 1. Exact label match (e.g. "A", "b", "Option B")
-  const labelMatch = raw.match(/^(?:option\s+)?([a-z])(?:[).:\s]|$)/i);
-  if (labelMatch) {
-    const targetLabel = labelMatch[1].toUpperCase();
+  // 1. Strict label match ONLY ("A", "b", "Option B", "B.", "B)", "B:")
+  //    Never match a sentence that merely starts with the English article "A " (e.g. "A model that...").
+  const strictLabelMatch = raw.match(/^(?:option\s+([a-f])|([a-f])(?:\s*[).:]|$))$/i);
+  if (strictLabelMatch) {
+    const targetLabel = (strictLabelMatch[1] ?? strictLabelMatch[2]).toUpperCase();
     const byLabel = options.find((opt) => opt.label.toUpperCase() === targetLabel);
-    if (byLabel && (raw.length <= 10 || normalizeText(raw).startsWith(normalizeText(byLabel.label)))) {
+    if (byLabel) {
       return { index: byLabel.index, label: byLabel.label };
     }
   }
@@ -133,7 +134,8 @@ export function matchOptionByAnswer(
   if (exact) return { index: exact.index, label: exact.label };
 
   // 3. Unique stripped label+text match (e.g. "D. Using a high temperature...")
-  const stripped = normalized.replace(/^(?:option\s+)?[a-z][).:\-\s]+/, '').trim();
+  const prefixedMatch = raw.match(/^(?:option\s+)?([a-f])[).:]\s+(.+)$/i);
+  const stripped = prefixedMatch ? normalizeText(prefixedMatch[2]) : '';
   if (stripped.length >= 3) {
     const exactStripped = options.find((opt) => normalizeText(opt.text) === stripped);
     if (exactStripped) return { index: exactStripped.index, label: exactStripped.label };
@@ -148,9 +150,9 @@ export function matchOptionByAnswer(
     return { index: containing[0].index, label: containing[0].label };
   }
 
-  // 5. Fallback: exact single-letter match anywhere when strictly one option matches label
-  if (labelMatch) {
-    const targetLabel = labelMatch[1].toUpperCase();
+  // 5. Fallback: explicit "Option X" or "X." / "X)" prefix even if wording slightly differs
+  if (prefixedMatch) {
+    const targetLabel = prefixedMatch[1].toUpperCase();
     const byLabel = options.find((opt) => opt.label.toUpperCase() === targetLabel);
     if (byLabel) {
       return { index: byLabel.index, label: byLabel.label };
@@ -324,12 +326,12 @@ export async function analyzeQuestionWithGemini(
     .join('\n');
 
   const prompt = [
-    'You are a concise, accurate learning assistant helping a student review a multiple-choice concept check question.',
-    'Analyze the question carefully and choose the single best option.',
-    'Respond strictly with a JSON object matching the required schema:',
-    '- "answer": the exact letter label of the best option (e.g. "A", "B", "C", or "D").',
+    'You are an expert technical tutor answering a multiple-choice concept check question.',
+    'Carefully read the question and every option, evaluate distractors, and pick the single most accurate option.',
+    'Respond strictly with JSON containing these fields in order:',
+    '- "explanation": first, briefly reason in 1–2 sentences which option is technically best and why the closest distractor is wrong.',
+    '- "answer": the exact single uppercase letter label matching that best option (e.g. "A", "B", "C", or "D").',
     '- "confidence": a number between 0 and 1 representing your genuine certainty.',
-    '- "explanation": a concise 1–2 sentence explanation of why that option is correct.',
     '',
     `Question: ${params.question.text}`,
     'Options:',
@@ -354,16 +356,16 @@ export async function analyzeQuestionWithGemini(
   const body = JSON.stringify({
     contents: [{ role: 'user', parts }],
     generationConfig: {
-      temperature: 0.1,
+      temperature: 0,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
         properties: {
+          explanation: { type: 'STRING' },
           answer: { type: 'STRING' },
           confidence: { type: 'NUMBER' },
-          explanation: { type: 'STRING' },
         },
-        required: ['answer', 'confidence', 'explanation'],
+        required: ['explanation', 'answer', 'confidence'],
       },
     },
   });

@@ -14,6 +14,7 @@ let lastQuestionId: string | null = null;
 let showAutoConfirm = false;
 let autoConfirmChecked = false;
 let lastRenderKey = '';
+let contextInvalidated = false;
 let initialized = false;
 
 function getMountParent(): HTMLElement {
@@ -45,7 +46,22 @@ function ensureMounted(): void {
     hostEl = document.createElement('div');
     hostEl.id = HOST_ID;
     hostEl.setAttribute('data-autopilot-ui', 'true');
+    // Force maximum stacking and clickability even when a modal sets body pointer-events: none
+    hostEl.style.setProperty('position', 'fixed', 'important');
+    hostEl.style.setProperty('right', '16px', 'important');
+    hostEl.style.setProperty('bottom', '58px', 'important');
+    hostEl.style.setProperty('z-index', '2147483647', 'important');
+    hostEl.style.setProperty('pointer-events', 'auto', 'important');
+    hostEl.style.setProperty('display', 'block', 'important');
     shadowRoot = hostEl.attachShadow({ mode: 'open' });
+    // Prevent Rateed AI modal focus/outside-click handlers from swallowing our clicks
+    const stopHostPropagation = (e: Event) => {
+      e.stopPropagation();
+    };
+    hostEl.addEventListener('pointerdown', stopHostPropagation);
+    hostEl.addEventListener('mousedown', stopHostPropagation);
+    hostEl.addEventListener('mouseup', stopHostPropagation);
+    hostEl.addEventListener('click', stopHostPropagation);
     shadowRoot.addEventListener('click', handleShadowClick);
     parent.appendChild(hostEl);
   } else if (hostEl.parentElement !== parent) {
@@ -55,9 +71,24 @@ function ensureMounted(): void {
 
 function sendBg(command: ExtensionCommand): void {
   try {
-    void chrome.runtime.sendMessage(command);
+    if (!chrome.runtime?.id) {
+      contextInvalidated = true;
+      lastRenderKey = '';
+      render();
+      return;
+    }
+    void chrome.runtime.sendMessage(command).catch((err) => {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (!chrome.runtime?.id || msg.includes('context invalidated')) {
+        contextInvalidated = true;
+        lastRenderKey = '';
+        render();
+      }
+    });
   } catch {
-    // Ignore if extension context invalidated after reload.
+    contextInvalidated = true;
+    lastRenderKey = '';
+    render();
   }
 }
 
@@ -136,12 +167,12 @@ function render(): void {
   // Skip redundant Shadow DOM re-renders to eliminate lag/flicker
   const renderKey = JSON.stringify([
     isExpanded,
+    contextInvalidated,
     status,
     cfg?.mode,
     cfg?.highlightEnabled,
     cfg?.inPageOverlayEnabled,
     Boolean(cfg?.geminiApiKey?.trim()),
-    cfg?.actionDelayMs,
     showAutoConfirm,
     autoConfirmChecked,
     q?.id,
@@ -201,7 +232,15 @@ function render(): void {
 
   let bodyHtml = '';
 
-  if (!hasKey) {
+  if (contextInvalidated) {
+    bodyHtml = `
+      <div class="notice warn">
+        <strong>Extension was reloaded.</strong>
+        <div class="notice-sub">Refresh this Rateed AI tab (press F5) to reconnect all buttons.</div>
+      </div>
+      <button type="button" class="btn primary full" data-action="reload-page">Refresh Page (F5)</button>
+    `;
+  } else if (!hasKey) {
     bodyHtml = `
       <div class="notice warn">
         <strong>Gemini API key missing.</strong> Open AutoPilot AI Settings (or Onboarding) outside fullscreen to enter your key.
@@ -349,24 +388,32 @@ function render(): void {
         <button type="button" class="link-btn" data-action="toggle-highlight">
           ${hlChecked ? 'Highlight: ON' : 'Highlight: OFF'}
         </button>
-        <button type="button" class="link-btn" data-action="cycle-speed" title="Toggle pacing speed">
-          Speed: ${(cfg?.actionDelayMs ?? 350) <= 300 ? 'Fast' : (cfg?.actionDelayMs ?? 350) <= 550 ? 'Balanced' : 'Careful'}
-        </button>
         <button type="button" class="link-btn muted" data-action="reset" title="Clear state & re-detect page">
           Reset
         </button>
+        <span class="mono-dim">Alt+Shift+A</span>
       </div>
     </div>
   `;
 }
 
 function handleShadowClick(event: Event): void {
-  const target = event.target as HTMLElement | null;
-  const actionEl = target?.closest('[data-action]') as HTMLElement | null;
+  // Always use composedPath() for reliable hit detection inside Shadow DOM
+  const path = event.composedPath();
+  let actionEl: HTMLElement | null = null;
+  for (const node of path) {
+    if (node instanceof HTMLElement && node.hasAttribute('data-action')) {
+      actionEl = node;
+      break;
+    }
+  }
   if (!actionEl) return;
 
   const action = actionEl.getAttribute('data-action');
   switch (action) {
+    case 'reload-page':
+      window.location.reload();
+      break;
     case 'toggle':
       isExpanded = !isExpanded;
       render();
@@ -424,15 +471,6 @@ function handleShadowClick(event: Event): void {
         patch: { highlightEnabled: !(currentSettings?.highlightEnabled ?? true) },
       });
       break;
-    case 'cycle-speed': {
-      const cur = currentSettings?.actionDelayMs ?? 350;
-      const next = cur <= 300 ? 500 : cur <= 550 ? 900 : 250;
-      sendBg({
-        type: 'SETTINGS_UPDATE',
-        patch: { actionDelayMs: next },
-      });
-      break;
-    }
     case 'mode-assistance':
       showAutoConfirm = false;
       sendBg({ type: 'MODE_SET', mode: 'assistance' });
@@ -472,17 +510,19 @@ function baseStyles(): string {
   return `
     :host {
       all: initial;
-      position: fixed;
-      right: 16px;
-      bottom: 58px;
-      z-index: 2147483635;
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 58px !important;
+      z-index: 2147483647 !important;
+      pointer-events: auto !important;
       font-family: Inter, system-ui, -apple-system, sans-serif;
       color: #F8FAFC;
       font-size: 12px;
       line-height: 1.45;
     }
     * { box-sizing: border-box; }
-    button { font-family: inherit; cursor: pointer; }
+    button { font-family: inherit; cursor: pointer; pointer-events: auto !important; }
+    .pill, .panel { pointer-events: auto !important; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .pill {
       display: inline-flex;

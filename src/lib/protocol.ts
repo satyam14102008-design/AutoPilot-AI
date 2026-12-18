@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   requestTimeoutMs: 20000,
   retryLimit: 2,
   reviewConfidenceThreshold: 0.75,
-  actionDelayMs: 350,
+  actionDelayMs: 900,
   gradedIndicators: [
     'proctor',
     'proctored',
@@ -344,7 +344,7 @@ export type ContentCommand =
   | { type: 'ACTION_CLICK_NEXT_OR_SUBMIT' }
   | { type: 'ACTION_DISMISS_COMPLETION' }
   | { type: 'ACTION_CLOSE_REVIEW' }
-  | { type: 'ACTION_OPEN_NEXT_TOPIC'; skipTopicTitles?: string[] }
+  | { type: 'ACTION_OPEN_NEXT_TOPIC'; skipTopicTitles?: string[]; forceNextContainer?: boolean }
   | { type: 'AUTO_BANNER_SET'; active: boolean; statusText: string; reason?: string };
 
 export type BroadcastEvent =
